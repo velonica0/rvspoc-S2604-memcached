@@ -1,5 +1,6 @@
 /* -*- Mode: C; tab-width: 4; c-basic-offset: 4; indent-tabs-mode: nil -*- */
 #include "memcached.h"
+#include "rvv.h"
 #include "slabs_mover.h"
 #include "slab_automove.h"
 #ifdef EXTSTORE
@@ -337,7 +338,7 @@ static void slab_rebalance_rescue(struct slab_rebal_thread *t, struct _locked_st
     if (ch == NULL) {
         assert((new_it->it_flags & ITEM_CHUNKED) == 0);
         /* if free memory, memcpy. clear prev/next/h_bucket */
-        memcpy(new_it, it, cls_size);
+        rvv_memcpy(new_it, it, cls_size);
         new_it->prev = 0;
         new_it->next = 0;
         new_it->h_next = 0;
@@ -366,7 +367,7 @@ static void slab_rebalance_rescue(struct slab_rebal_thread *t, struct _locked_st
         ch->prev->next = nch;
         if (ch->next)
             ch->next->prev = nch;
-        memcpy(nch, ch, ch->used + sizeof(item_chunk));
+        rvv_memcpy(nch, ch, ch->used + sizeof(item_chunk));
         ch->refcount = 0;
         ch->it_flags = ITEM_SLABBED|ITEM_FETCHED;
         t->rebal.chunk_rescues++;
@@ -393,7 +394,7 @@ static int slab_rebalance_active_rescue(struct slab_rebal_thread *t, struct _loc
 
     // Can only rescue active non-chunked items right now.
     if (ch == NULL && (it->it_flags & ITEM_CHUNKED) == 0) {
-        memcpy(new_it, it, cls_size);
+        rvv_memcpy(new_it, it, cls_size);
         new_it->prev = 0;
         new_it->next = 0;
         new_it->h_next = 0;

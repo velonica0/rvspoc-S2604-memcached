@@ -1,5 +1,6 @@
 /* -*- Mode: C; tab-width: 4; c-basic-offset: 4; indent-tabs-mode: nil -*- */
 #include "memcached.h"
+#include "rvv.h"
 #include "bipbuffer.h"
 #include "storage.h"
 #include "slabs_mover.h"
@@ -325,7 +326,7 @@ item *do_item_alloc(const char *key, const size_t nkey, const client_flags_t fla
     it->it_flags |= nsuffix != 0 ? ITEM_CFLAGS : 0;
     it->nkey = nkey;
     it->nbytes = nbytes;
-    memcpy(ITEM_key(it), key, nkey);
+    rvv_memcpy(ITEM_key(it), key, nkey);
     it->exptime = exptime;
     if (nsuffix > 0) {
         memcpy(ITEM_suffix(it), &flags, sizeof(flags));

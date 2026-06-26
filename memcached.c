@@ -14,6 +14,7 @@
  *      Brad Fitzpatrick <brad@danga.com>
  */
 #include "memcached.h"
+#include "rvv.h"
 #include "storage.h"
 #include "authfile.h"
 #include "restart.h"
@@ -3155,7 +3156,8 @@ static void drive_machine(conn *c) {
                 /* first check if we have leftovers in the conn_read buffer */
                 if (c->rbytes > 0) {
                     int tocopy = c->rbytes > c->rlbytes ? c->rlbytes : c->rbytes;
-                    memmove(c->ritem, c->rcurr, tocopy);
+                    /* rbuf and item storage never overlap: vectorized copy. */
+                    rvv_memcpy(c->ritem, c->rcurr, tocopy);
                     c->ritem += tocopy;
                     c->rlbytes -= tocopy;
                     c->rcurr += tocopy;

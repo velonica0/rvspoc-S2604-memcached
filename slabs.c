@@ -6,6 +6,7 @@
  * a multiplier factor from there, up to half the maximum slab size.
  */
 #include "memcached.h"
+#include "rvv.h"
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/socket.h>
@@ -398,7 +399,7 @@ static int do_slabs_newslab(const unsigned int id) {
     // could be unused, yet still full of data. Better for usability if we're
     // wiping memory as it's being pulled out of the global pool instead of
     // blocking startup all at once.
-    memset(ptr, 0, (size_t)len);
+    rvv_memset(ptr, 0, (size_t)len);
     split_slab_page_into_freelist(ptr, id);
 
     p->slab_list[p->slabs++] = ptr;
@@ -770,7 +771,7 @@ void slabs_finalize_page_move(const unsigned int sid, const unsigned int did, vo
     d_cls->slab_list[d_cls->slabs++] = page;
     /* Don't need to split the page into chunks if we're just storing it */
     if (did > SLAB_GLOBAL_PAGE_POOL) {
-        memset(page, 0, (size_t)settings.slab_page_size);
+        rvv_memset(page, 0, (size_t)settings.slab_page_size);
         split_slab_page_into_freelist(page, did);
     } else if (did == SLAB_GLOBAL_PAGE_POOL) {
         /* memset just enough to signal restart handler to skip */
