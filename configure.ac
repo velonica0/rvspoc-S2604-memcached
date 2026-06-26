@@ -20,6 +20,26 @@ esac
 AM_CONDITIONAL([DARWIN], [test "$is_darwin" = "yes"])
 
 dnl **********************************************************************
+dnl RVSPOC S2604: enable RISC-V Vector (RVV 1.0) for vectorized kernels.
+dnl rv64gcv pulls in the V extension so the rvv.c intrinsics compile; a
+dnl runtime HWCAP probe (rvv_init) still gates their use, so the binary
+dnl remains correct on cores without V.
+dnl **********************************************************************
+case "${host_cpu}" in
+   riscv64*|riscv*)
+   dnl Prefer rv64gcv_zvbb (adds the Zvbb vector bit-manip extension used by
+   dnl the vectorized MurmurHash3 rotate); fall back to plain rv64gcv if the
+   dnl toolchain does not accept Zvbb. Zvbb use is also runtime-gated.
+   org_cflags="$CFLAGS"
+   CFLAGS="$CFLAGS -march=rv64gcv_zvbb"
+   AC_COMPILE_IFELSE([AC_LANG_PROGRAM([], [])],
+     [AC_MSG_NOTICE([RISC-V host detected: enabling RVV 1.0 + Zvbb (-march=rv64gcv_zvbb)])],
+     [CFLAGS="$org_cflags -march=rv64gcv"
+      AC_MSG_NOTICE([RISC-V host detected: enabling RVV 1.0 (-march=rv64gcv)])])
+   ;;
+esac
+
+dnl **********************************************************************
 dnl DETECT_ICC ([ACTION-IF-YES], [ACTION-IF-NO])
 dnl
 dnl check if this is the Intel ICC compiler, and if so run the ACTION-IF-YES
