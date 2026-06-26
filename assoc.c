@@ -12,6 +12,7 @@
  */
 
 #include "memcached.h"
+#include "rvv.h"
 #include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/resource.h>
@@ -67,6 +68,11 @@ void assoc_init(const int hashtable_init) {
     STATS_UNLOCK();
 }
 
+/* Number of collision-chain nodes whose key pointers are fetched and
+ * compared as one batch. Keeping a small window lets us prefetch the
+ * (cache-cold) item keys ahead of the vectorized comparisons. */
+#define ASSOC_BATCH 8
+
 item *assoc_find(const char *key, const size_t nkey, const uint32_t hv) {
     item *it;
     uint64_t oldbucket;
@@ -83,15 +89,37 @@ item *assoc_find(const char *key, const size_t nkey, const uint32_t hv) {
 #ifdef ENABLE_DTRACE
     int depth = 0;
 #endif
-    while (it) {
-        if ((nkey == it->nkey) && (memcmp(key, ITEM_key(it), nkey) == 0)) {
-            ret = it;
-            break;
+    /*
+     * Batched collision-chain comparison (RVV S2604):
+     * gather up to ASSOC_BATCH node key pointers from the chain at once,
+     * prefetching their keys to hide pointer-chase latency, then run the
+     * vectorized key comparison over the batch. Keys are unique in the
+     * table, so the first nkey-matching candidate is the answer regardless
+     * of intra-batch order.
+     */
+    while (it != NULL) {
+        item *batch[ASSOC_BATCH];
+        int n = 0;
+        item *p = it;
+        while (p != NULL && n < ASSOC_BATCH) {
+            batch[n++] = p;
+            __builtin_prefetch(ITEM_key(p), 0, 1);
+            p = p->h_next;
         }
-        it = it->h_next;
+        for (int i = 0; i < n; i++) {
+            item *cand = batch[i];
+            if (nkey == cand->nkey &&
+                rvv_memcmp(key, ITEM_key(cand), nkey) == 0) {
+                ret = cand;
+                break;
+            }
+        }
 #ifdef ENABLE_DTRACE
-        ++depth;
+        depth += n;
 #endif
+        if (ret != NULL)
+            break;
+        it = p;
     }
     MEMCACHED_ASSOC_FIND(key, nkey, depth);
     return ret;
@@ -112,7 +140,7 @@ static item** _hashitem_before (const char *key, const size_t nkey, const uint32
         pos = &primary_hashtable[hv & hashmask(hashpower)];
     }
 
-    while (*pos && ((nkey != (*pos)->nkey) || memcmp(key, ITEM_key(*pos), nkey))) {
+    while (*pos && ((nkey != (*pos)->nkey) || rvv_memcmp(key, ITEM_key(*pos), nkey))) {
         pos = &(*pos)->h_next;
     }
     return pos;
