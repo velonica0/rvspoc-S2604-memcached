@@ -45,6 +45,45 @@ static char rvv_desc[64] = "scalar (uninitialized)";
 #define RVV_MEMCPY_MIN  96
 #define RVV_MEMSET_MIN  96
 #define RVV_MEMCMP_MIN  40
+#define RVV_MURMUR_MIN  256
+
+/* ------------------------------------------------------------------ */
+/* Scalar reference fallbacks (also used on non-RVV hosts).            */
+/* ------------------------------------------------------------------ */
+
+static inline uint32_t rotl32_s(uint32_t x, int r) {
+    return (x << r) | (x >> (32 - r));
+}
+
+static uint32_t murmur3_scalar(const void *key, size_t length) {
+    const uint8_t *data = (const uint8_t *)key;
+    const size_t nblocks = length / 4;
+    uint32_t h1 = 0;
+    const uint32_t c1 = 0xcc9e2d51, c2 = 0x1b873593;
+    const uint8_t *p = data;
+
+    for (size_t i = 0; i < nblocks; i++, p += 4) {
+        uint32_t k1;
+        memcpy(&k1, p, 4);              /* little-endian block read */
+        k1 *= c1; k1 = rotl32_s(k1, 15); k1 *= c2;
+        h1 ^= k1; h1 = rotl32_s(h1, 13); h1 = h1 * 5 + 0xe6546b64;
+    }
+
+    const uint8_t *tail = data + nblocks * 4;
+    uint32_t k1 = 0;
+    switch (length & 3) {
+    case 3: k1 ^= (uint32_t)tail[2] << 16; /* fallthrough */
+    case 2: k1 ^= (uint32_t)tail[1] << 8;  /* fallthrough */
+    case 1: k1 ^= (uint32_t)tail[0];
+            k1 *= c1; k1 = rotl32_s(k1, 15); k1 *= c2; h1 ^= k1;
+    }
+
+    h1 ^= length;
+    h1 ^= h1 >> 16; h1 *= 0x85ebca6b;
+    h1 ^= h1 >> 13; h1 *= 0xc2b2ae35;
+    h1 ^= h1 >> 16;
+    return h1;
+}
 
 /* ------------------------------------------------------------------ */
 /* Runtime dispatch / VLEN probing.                                   */
@@ -140,3 +179,67 @@ int rvv_memcmp(const void *a, const void *b, size_t n) {
     return memcmp(a, b, n);
 }
 
+/*
+ * Streaming-vectorized MurmurHash3 (x86_32, seedless).
+ *
+ * The body of MurmurHash3 mixes every 4-byte block with an identical,
+ * data-independent sequence (k1*c1, rotl15, k1*c2).  Those per-block mixes
+ * are computed in parallel over a vector of blocks, then the inexpensive
+ * sequential accumulation of h1 is folded in scalar code.  This keeps the
+ * result bit-for-bit identical to MurmurHash3_x86_32() while moving the
+ * multiply-heavy work onto the vector unit.  vsetvl makes the block stride
+ * adapt to whatever VLEN the hardware provides.
+ */
+uint32_t rvv_murmur3_x86_32(const void *key, size_t length) {
+#ifdef RVV_TARGET
+    if (rvv_enabled && length >= RVV_MURMUR_MIN) {
+        const uint8_t *data = (const uint8_t *)key;
+        const size_t nblocks = length / 4;
+        const uint32_t c1 = 0xcc9e2d51, c2 = 0x1b873593;
+        uint32_t h1 = 0;
+        /* Large enough for any sane VLEN (e32m8 @ VLEN=512 -> 128 lanes). */
+        uint32_t kbuf[256];
+
+        for (size_t i = 0; i < nblocks;) {
+            size_t vl = __riscv_vsetvl_e32m8(nblocks - i);
+            /* Load vl*4 bytes via e8 to avoid any element-alignment
+             * assumptions, then reinterpret as little-endian u32 lanes
+             * (u8m8 and u32m8 occupy the same vector register group). */
+            size_t vb = __riscv_vsetvl_e8m8(vl * 4);
+            vuint8m8_t bytes = __riscv_vle8_v_u8m8(data + i * 4, vb);
+            vuint32m8_t k = __riscv_vreinterpret_v_u8m8_u32m8(bytes);
+
+            __riscv_vsetvl_e32m8(vl);
+            k = __riscv_vmul_vx_u32m8(k, c1, vl);
+            vuint32m8_t l = __riscv_vsll_vx_u32m8(k, 15, vl);
+            vuint32m8_t r = __riscv_vsrl_vx_u32m8(k, 17, vl);
+            k = __riscv_vor_vv_u32m8(l, r, vl);
+            k = __riscv_vmul_vx_u32m8(k, c2, vl);
+            __riscv_vse32_v_u32m8(kbuf, k, vl);
+
+            for (size_t j = 0; j < vl; j++) {
+                h1 ^= kbuf[j];
+                h1 = (h1 << 13) | (h1 >> 19);
+                h1 = h1 * 5 + 0xe6546b64;
+            }
+            i += vl;
+        }
+
+        const uint8_t *tail = data + nblocks * 4;
+        uint32_t k1 = 0;
+        switch (length & 3) {
+        case 3: k1 ^= (uint32_t)tail[2] << 16; /* fallthrough */
+        case 2: k1 ^= (uint32_t)tail[1] << 8;  /* fallthrough */
+        case 1: k1 ^= (uint32_t)tail[0];
+                k1 *= c1; k1 = (k1 << 15) | (k1 >> 17); k1 *= c2; h1 ^= k1;
+        }
+
+        h1 ^= length;
+        h1 ^= h1 >> 16; h1 *= 0x85ebca6b;
+        h1 ^= h1 >> 13; h1 *= 0xc2b2ae35;
+        h1 ^= h1 >> 16;
+        return h1;
+    }
+#endif
+    return murmur3_scalar(key, length);
+}

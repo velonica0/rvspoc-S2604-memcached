@@ -3,6 +3,7 @@
 #include "memcached.h"
 #include "jenkins_hash.h"
 #include "murmur3_hash.h"
+#include "rvv.h"
 #define XXH_INLINE_ALL // modifier for xxh3's include below
 #include "xxhash.h"
 
@@ -13,13 +14,18 @@ static uint32_t XXH3_hash(const void *key, size_t length) {
 }
 
 int hash_init(enum hashfunc_type type) {
+    /* Probe for RVV 1.0 support and select vector vs scalar backends.
+     * Idempotent; done here since hash_init() runs early in startup. */
+    rvv_init();
     switch(type) {
         case JENKINS_HASH:
             hash = jenkins_hash;
             settings.hash_algorithm = "jenkins";
             break;
         case MURMUR3_HASH:
-            hash = MurmurHash3_x86_32;
+            /* RVV streaming-vectorized MurmurHash3; bit-identical to the
+             * scalar version and auto-falls back for short keys / no RVV. */
+            hash = rvv_murmur3_x86_32;
             settings.hash_algorithm = "murmur3";
             break;
         case XXH3_HASH:

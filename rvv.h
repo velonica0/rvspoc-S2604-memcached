@@ -53,6 +53,12 @@ void *rvv_memcpy(void *dst, const void *src, size_t n);
 void *rvv_memset(void *dst, int c, size_t n);
 int   rvv_memcmp(const void *a, const void *b, size_t n);
 
+/*
+ * Streaming-vectorized MurmurHash3 (x86_32 variant, no seed) matching
+ * memcached's MurmurHash3_x86_32() bit-for-bit.
+ */
+uint32_t rvv_murmur3_x86_32(const void *key, size_t length);
+
 #ifdef __cplusplus
 }
 #endif
