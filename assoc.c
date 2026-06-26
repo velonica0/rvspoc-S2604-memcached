@@ -91,25 +91,47 @@ item *assoc_find(const char *key, const size_t nkey, const uint32_t hv) {
 #endif
     /*
      * Batched collision-chain comparison (RVV S2604):
-     * gather up to ASSOC_BATCH node key pointers from the chain at once,
-     * prefetching their keys to hide pointer-chase latency, then run the
-     * vectorized key comparison over the batch. Keys are unique in the
-     * table, so the first nkey-matching candidate is the answer regardless
-     * of intra-batch order.
+     * gather up to ASSOC_BATCH node key pointers from the chain at once.
+     * For a multi-node batch with a long-enough key we issue an RVV indexed
+     * gather (rvv_gather64) that loads the first 8 (cache-cold) key bytes of
+     * every node in a single vector pass, then reject mismatches with a cheap
+     * prefix test before the full vectorized rvv_memcmp. Keys are unique in
+     * the table, so the first nkey-matching candidate is the answer
+     * regardless of intra-batch order.
      */
+    uint64_t want8 = 0;
+    if (nkey >= sizeof(uint64_t))
+        memcpy(&want8, key, sizeof(uint64_t));
+
     while (it != NULL) {
         item *batch[ASSOC_BATCH];
+        uint64_t addrs[ASSOC_BATCH];
+        uint64_t pref[ASSOC_BATCH];
         int n = 0;
         item *p = it;
         while (p != NULL && n < ASSOC_BATCH) {
-            batch[n++] = p;
-            __builtin_prefetch(ITEM_key(p), 0, 1);
+            batch[n] = p;
+            addrs[n] = (uint64_t)(uintptr_t)ITEM_key(p);
+            n++;
             p = p->h_next;
         }
+
+        int use_gather = (n >= 2 && nkey >= sizeof(uint64_t));
+        if (use_gather) {
+            /* one vector pass fetches all nodes' key prefixes */
+            rvv_gather64(pref, addrs, n);
+        } else {
+            for (int i = 0; i < n; i++)
+                __builtin_prefetch((const void *)(uintptr_t)addrs[i], 0, 1);
+        }
+
         for (int i = 0; i < n; i++) {
             item *cand = batch[i];
-            if (nkey == cand->nkey &&
-                rvv_memcmp(key, ITEM_key(cand), nkey) == 0) {
+            if (nkey != cand->nkey)
+                continue;
+            if (use_gather && pref[i] != want8)
+                continue;   /* prefix mismatch: skip full compare */
+            if (rvv_memcmp(key, ITEM_key(cand), nkey) == 0) {
                 ret = cand;
                 break;
             }

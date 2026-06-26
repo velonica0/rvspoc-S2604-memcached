@@ -33,6 +33,7 @@ extern "C" {
 
 /* Runtime state, populated by rvv_init(). Read-only after init. */
 extern int      rvv_enabled;   /* 1 if the 'V' extension is usable        */
+extern int      rvv_have_zvbb; /* 1 if the Zvbb (vector bit-manip) ext is usable */
 extern size_t   rvv_vlenb;     /* VLEN in bytes (0 if unknown / disabled) */
 
 /*
@@ -52,6 +53,14 @@ const char *rvv_backend_string(void);
 void *rvv_memcpy(void *dst, const void *src, size_t n);
 void *rvv_memset(void *dst, int c, size_t n);
 int   rvv_memcmp(const void *a, const void *b, size_t n);
+
+/*
+ * Indexed-gather helper: out[i] = *(uint64_t *)addrs[i] for i in [0,n).
+ * Uses RVV unordered indexed loads (vluxei) so the (cache-cold) first 8 key
+ * bytes of many collision-chain nodes are fetched in one vector pass; used by
+ * the batched assoc lookup. n is expected small (<= chain batch window).
+ */
+void  rvv_gather64(uint64_t *out, const uint64_t *addrs, size_t n);
 
 /*
  * Streaming-vectorized MurmurHash3 (x86_32 variant, no seed) matching

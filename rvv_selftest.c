@@ -35,7 +35,23 @@ int main(void){
         uint32_t a=ref_murmur(buf,len), b=rvv_murmur3_x86_32(buf,len);
         if(a!=b){printf("MURMUR MISMATCH len=%zu ref=%08x rvv=%08x\n",len,a,b);fail++;if(fail>5)break;}
     }
-    printf("murmur3: %s\n", fail?"FAIL":"OK (lengths 0..300)");
+    printf("murmur3: %s%s\n", fail?"FAIL":"OK (lengths 0..300)",
+           rvv_have_zvbb ? " [Zvbb rotate]" : "");
+
+    /* correctness: rvv_gather64 (indexed gather of 8-byte prefixes) */
+    {
+        int gfail=0;
+        uint64_t src[16], out[16], addrs[16];
+        for(int i=0;i<16;i++){ src[i]=0x1122334455667788ULL ^ ((uint64_t)i*0x100000001ULL);
+            addrs[i]=(uint64_t)(uintptr_t)&src[i]; }
+        for(size_t n=1;n<=16;n++){
+            memset(out,0,sizeof out);
+            rvv_gather64(out,addrs,n);
+            for(size_t i=0;i<n;i++) if(out[i]!=src[i]) gfail++;
+        }
+        printf("gather64: %s\n", gfail?"FAIL":"OK (n=1..16)");
+        if(gfail) fail++;
+    }
 
     /* correctness: memcpy/memset/memcmp */
     int mfail=0;

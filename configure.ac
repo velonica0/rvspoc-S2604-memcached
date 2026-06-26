@@ -27,8 +27,15 @@ dnl remains correct on cores without V.
 dnl **********************************************************************
 case "${host_cpu}" in
    riscv64*|riscv*)
-   AC_MSG_NOTICE([RISC-V host detected: enabling RVV 1.0 (-march=rv64gcv)])
-   CFLAGS="$CFLAGS -march=rv64gcv"
+   dnl Prefer rv64gcv_zvbb (adds the Zvbb vector bit-manip extension used by
+   dnl the vectorized MurmurHash3 rotate); fall back to plain rv64gcv if the
+   dnl toolchain does not accept Zvbb. Zvbb use is also runtime-gated.
+   org_cflags="$CFLAGS"
+   CFLAGS="$CFLAGS -march=rv64gcv_zvbb"
+   AC_COMPILE_IFELSE([AC_LANG_PROGRAM([], [])],
+     [AC_MSG_NOTICE([RISC-V host detected: enabling RVV 1.0 + Zvbb (-march=rv64gcv_zvbb)])],
+     [CFLAGS="$org_cflags -march=rv64gcv"
+      AC_MSG_NOTICE([RISC-V host detected: enabling RVV 1.0 (-march=rv64gcv)])])
    ;;
 esac
 
