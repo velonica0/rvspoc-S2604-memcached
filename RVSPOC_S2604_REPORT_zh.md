@@ -303,3 +303,6 @@ prove t/getset.t t/binary.t t/slabs-mover.t t/chunked-items.t t/lru.t
 | `rvv_tests/rvv_bench_cpubound.sh` | +94 | CPU 受限 memtier 测试（服务器绑定到 N 个核心），报告 QPS、p99 和每百万操作服务器 CPU 开销；相同的工具发现和路径解析。 |
 
 
+## 9. AI辅助说明
+
+开发过程中使用 AI 辅助热点定位、RVV 优化方案分析、代码草拟、构建排障、测试编排和文档整理。按新增代码、测试和文档等工作量估算，AI 辅助占比约 90%。优化方案决策、关键代码实现、编译、真机运行、性能结果核对以及最终提交均由作者完成并复核。
